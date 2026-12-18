@@ -27,6 +27,7 @@ import (
 	"github.com/toolworksdev/headvpn/internal/config"
 	"github.com/toolworksdev/headvpn/internal/idp/keycloak"
 	"github.com/toolworksdev/headvpn/internal/totp"
+	"github.com/toolworksdev/headvpn/internal/wafchallenge"
 )
 
 // The aws-openvpn backend drives the OpenVPN build that AWS ships with its
@@ -318,6 +319,9 @@ func Supervise(name string, stdin io.Reader) (err error) {
 func loginFunc(p config.Profile, sec secrets) (func(context.Context, *url.URL) (string, error), error) {
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, Timeout: 30 * time.Second}
+	// Same AWS WAF challenge handling as the macOS backend: without it a Keycloak
+	// behind a WAF that challenges the host's IP fails before the login form.
+	waf, wafCache := linuxWAF()
 	var gen *totp.Generator
 	if sec.TOTPSecret != "" {
 		g, err := totp.NewGenerator(sec.TOTPSecret)
@@ -327,7 +331,8 @@ func loginFunc(p config.Profile, sec secrets) (func(context.Context, *url.URL) (
 		gen = g
 	}
 	return func(ctx context.Context, u *url.URL) (string, error) {
-		l := &keycloak.Login{Origin: p.IdPOrigin, Username: p.Username, Password: sec.Password, Client: client}
+		l := &keycloak.Login{Origin: p.IdPOrigin, Username: p.Username, Password: sec.Password, Client: client,
+			WAF: waf, WAFCache: wafCache}
 		if gen != nil {
 			l.OTP = func() (string, error) { return gen.Next(ctx) }
 		}
@@ -353,3 +358,13 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (l *limitedBuffer) String() string { return string(l.b) }
+
+// linuxWAF is the challenge solver the Linux supervisor hands to the Keycloak
+// login. A variable so tests can swap in a fake solver.
+var linuxWAF = func() (wafchallenge.Solver, *wafchallenge.Cache) {
+	cache := &wafchallenge.Cache{}
+	if c, err := os.UserCacheDir(); err == nil {
+		cache = &wafchallenge.Cache{Dir: filepath.Join(c, "headvpn")}
+	}
+	return &wafchallenge.Browser{}, cache
+}
