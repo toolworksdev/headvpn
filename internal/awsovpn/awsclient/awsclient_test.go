@@ -91,3 +91,17 @@ func TestRealInstall(t *testing.T) {
 	}
 	t.Logf("%s; awsvpnclient %s; LAN %v", v, ClientVersion(context.Background()), LANCIDRs())
 }
+
+func TestArgsBypassUsesPreVPNGateway(t *testing.T) {
+	in := Install{Dir: realDir}
+	joined := strings.Join(in.Args(Options{Bypass: []string{"198.41.192.0/20", "not a cidr"}}), " ")
+	if !strings.Contains(joined, "--route 198.41.192.0 255.255.240.0 net_gateway") {
+		t.Fatalf("bypass route missing:\n%s", joined)
+	}
+	if strings.Contains(joined, "not a cidr") || strings.Count(joined, "--route ") != 1 {
+		t.Fatalf("an invalid bypass entry reached the command line:\n%s", joined)
+	}
+	if strings.Contains(strings.Join(in.Args(Options{}), " "), "--route ") {
+		t.Fatal("no bypass must add no route")
+	}
+}

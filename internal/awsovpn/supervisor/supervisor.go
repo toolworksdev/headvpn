@@ -36,6 +36,7 @@ type Config struct {
 	Platform      string
 	FIPS          bool
 	RunDir        string
+	Bypass        []string // IPv4 CIDRs kept off the tunnel
 
 	// Login performs the IdP login for a challenge URL and returns the
 	// SAMLResponse. Errors for which errors.Is(err, keycloak.ErrRejected) are final.
@@ -137,7 +138,7 @@ func (s *Supervisor) session(ctx context.Context) (connected bool, err error) {
 	cmd := s.cfg.Install.Command(awsclient.Options{
 		Config: cfgPath, Socket: sock, Directives: s.cfg.Directives,
 		ClientVersion: s.cfg.ClientVersion, Platform: s.cfg.Platform,
-		LANCIDRs: awsclient.LANCIDRs(), FIPS: s.cfg.FIPS,
+		LANCIDRs: awsclient.LANCIDRs(), FIPS: s.cfg.FIPS, Bypass: s.cfg.Bypass,
 	})
 	out := &tail{max: 20}
 	pr, pw := io.Pipe()

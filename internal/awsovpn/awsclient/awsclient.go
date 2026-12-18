@@ -12,6 +12,7 @@ package awsclient
 import (
 	"context"
 	"fmt"
+	"github.com/toolworksdev/headvpn/internal/config"
 	"net"
 	"os"
 	"os/exec"
@@ -159,6 +160,9 @@ type Options struct {
 	Platform      string
 	LANCIDRs      []string
 	FIPS          bool
+	// Bypass lists IPv4 networks routed through the pre-VPN gateway instead
+	// of the tunnel (e.g. a service tunnel that must not ride the VPN).
+	Bypass []string
 }
 
 // Args mirrors the AWS VPN Client service's command line, except that the
@@ -180,6 +184,11 @@ func (in Install) Args(o Options) []string {
 	}
 	if len(o.LANCIDRs) > 0 {
 		args = append(args, "--setenv", "UV_AWS_CLIENT_LAN_CIDRS", strings.Join(o.LANCIDRs, ","))
+	}
+	for _, c := range o.Bypass {
+		if ip, mask, err := config.BypassRoute(c); err == nil {
+			args = append(args, "--route", ip, mask, "net_gateway")
+		}
 	}
 	return append(args,
 		"--setenv", "UV_AWS_CLIENT_OVPN_FLAGS", strings.Join(o.Directives, ","),
