@@ -213,7 +213,14 @@ idp_origin   = "https://idp.example.com"
 username     = "ana@example.com"
 password     = "keychain:headvpn/work.password"
 totp_secret  = "keychain:headvpn/work.totp" # a typed code cannot work: it runs in the background
+bypass       = ["198.41.192.0/20"]          # optional: IPv4 networks that keep the pre-VPN gateway
 ```
+
+A full-tunnel endpoint sends every route through the VPN. `bypass` keeps the
+listed IPv4 networks on the gateway the host had before connecting (OpenVPN's
+`route … net_gateway`), for services that must not ride the VPN, such as the
+edge of a Cloudflare tunnel (`cloudflared` connects to TCP 7844, which a
+corporate VPN may not let out). Only IPv4 CIDRs are accepted; root re-checks them.
 
 Secret values are **references**, never literals:
 

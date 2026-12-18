@@ -27,6 +27,7 @@ import (
 	"github.com/toolworksdev/headvpn/internal/config"
 	"github.com/toolworksdev/headvpn/internal/idp/keycloak"
 	"github.com/toolworksdev/headvpn/internal/totp"
+	"github.com/toolworksdev/headvpn/internal/wafchallenge"
 )
 
 // The aws-openvpn backend drives the OpenVPN build that AWS ships with its
@@ -42,15 +43,16 @@ import (
 // rule for `headvpn __supervise` must not let a user make root read
 // arbitrary files and echo them back in an error.
 type supervisorInput struct {
-	Password      string `json:"password"`
-	TOTPSecret    string `json:"totp_secret,omitempty"`
-	OVPN          []byte `json:"ovpn"`
-	AWSOpenVPNDir string `json:"aws_openvpn_dir,omitempty"`
-	IdPOrigin     string `json:"idp_origin"`
-	Username      string `json:"username"`
-	Platform      string `json:"platform,omitempty"`
-	ClientVersion string `json:"client_version,omitempty"`
-	FIPS          bool   `json:"fips"`
+	Password      string   `json:"password"`
+	TOTPSecret    string   `json:"totp_secret,omitempty"`
+	OVPN          []byte   `json:"ovpn"`
+	AWSOpenVPNDir string   `json:"aws_openvpn_dir,omitempty"`
+	IdPOrigin     string   `json:"idp_origin"`
+	Username      string   `json:"username"`
+	Platform      string   `json:"platform,omitempty"`
+	ClientVersion string   `json:"client_version,omitempty"`
+	FIPS          bool     `json:"fips"`
+	Bypass        []string `json:"bypass,omitempty"`
 }
 
 // secrets is the part of the handoff the login needs.
@@ -95,7 +97,7 @@ func openvpnConnect(ctx context.Context, name string, p config.Profile, d Deps, 
 	}
 	h := supervisorInput{
 		Password: pw, AWSOpenVPNDir: p.AWSOpenVPNDir, IdPOrigin: p.IdPOrigin, Username: p.Username,
-		Platform: p.Platform, ClientVersion: p.ClientVersion, FIPS: p.UseFIPS(),
+		Platform: p.Platform, ClientVersion: p.ClientVersion, FIPS: p.UseFIPS(), Bypass: p.Bypass,
 	}
 	if p.TOTPSecret != "" {
 		if h.TOTPSecret, err = d.Secrets.Resolve(ctx, "totp_secret", p.TOTPSecret); err != nil {
@@ -260,6 +262,12 @@ func Supervise(name string, stdin io.Reader) (err error) {
 	if err := prof.Validate(); err != nil {
 		return fmt.Errorf("profile: %w", err)
 	}
+	// Root re-checks what the unprivileged side sent.
+	for _, c := range h.Bypass {
+		if _, _, err := config.BypassRoute(c); err != nil {
+			return err
+		}
+	}
 	dir := h.AWSOpenVPNDir
 	if dir == "" {
 		dir = "/opt/awsvpnclient/Service/Resources/openvpn"
@@ -307,6 +315,7 @@ func Supervise(name string, stdin io.Reader) (err error) {
 		ClientVersion: clientVersion,
 		Platform:      platform,
 		FIPS:          h.FIPS,
+		Bypass:        h.Bypass,
 		Login:         login,
 		Log:           log,
 	}).Run(ctx)
@@ -318,6 +327,9 @@ func Supervise(name string, stdin io.Reader) (err error) {
 func loginFunc(p config.Profile, sec secrets) (func(context.Context, *url.URL) (string, error), error) {
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, Timeout: 30 * time.Second}
+	// Same AWS WAF challenge handling as the macOS backend: without it a Keycloak
+	// behind a WAF that challenges the host's IP fails before the login form.
+	waf, wafCache := linuxWAF()
 	var gen *totp.Generator
 	if sec.TOTPSecret != "" {
 		g, err := totp.NewGenerator(sec.TOTPSecret)
@@ -327,7 +339,8 @@ func loginFunc(p config.Profile, sec secrets) (func(context.Context, *url.URL) (
 		gen = g
 	}
 	return func(ctx context.Context, u *url.URL) (string, error) {
-		l := &keycloak.Login{Origin: p.IdPOrigin, Username: p.Username, Password: sec.Password, Client: client}
+		l := &keycloak.Login{Origin: p.IdPOrigin, Username: p.Username, Password: sec.Password, Client: client,
+			WAF: waf, WAFCache: wafCache}
 		if gen != nil {
 			l.OTP = func() (string, error) { return gen.Next(ctx) }
 		}
@@ -353,3 +366,13 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (l *limitedBuffer) String() string { return string(l.b) }
+
+// linuxWAF is the challenge solver the Linux supervisor hands to the Keycloak
+// login. A variable so tests can swap in a fake solver.
+var linuxWAF = func() (wafchallenge.Solver, *wafchallenge.Cache) {
+	cache := &wafchallenge.Cache{}
+	if c, err := os.UserCacheDir(); err == nil {
+		cache = &wafchallenge.Cache{Dir: filepath.Join(c, "headvpn")}
+	}
+	return &wafchallenge.Browser{}, cache
+}
