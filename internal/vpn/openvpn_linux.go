@@ -43,15 +43,16 @@ import (
 // rule for `headvpn __supervise` must not let a user make root read
 // arbitrary files and echo them back in an error.
 type supervisorInput struct {
-	Password      string `json:"password"`
-	TOTPSecret    string `json:"totp_secret,omitempty"`
-	OVPN          []byte `json:"ovpn"`
-	AWSOpenVPNDir string `json:"aws_openvpn_dir,omitempty"`
-	IdPOrigin     string `json:"idp_origin"`
-	Username      string `json:"username"`
-	Platform      string `json:"platform,omitempty"`
-	ClientVersion string `json:"client_version,omitempty"`
-	FIPS          bool   `json:"fips"`
+	Password      string   `json:"password"`
+	TOTPSecret    string   `json:"totp_secret,omitempty"`
+	OVPN          []byte   `json:"ovpn"`
+	AWSOpenVPNDir string   `json:"aws_openvpn_dir,omitempty"`
+	IdPOrigin     string   `json:"idp_origin"`
+	Username      string   `json:"username"`
+	Platform      string   `json:"platform,omitempty"`
+	ClientVersion string   `json:"client_version,omitempty"`
+	FIPS          bool     `json:"fips"`
+	Bypass        []string `json:"bypass,omitempty"`
 }
 
 // secrets is the part of the handoff the login needs.
@@ -96,7 +97,7 @@ func openvpnConnect(ctx context.Context, name string, p config.Profile, d Deps, 
 	}
 	h := supervisorInput{
 		Password: pw, AWSOpenVPNDir: p.AWSOpenVPNDir, IdPOrigin: p.IdPOrigin, Username: p.Username,
-		Platform: p.Platform, ClientVersion: p.ClientVersion, FIPS: p.UseFIPS(),
+		Platform: p.Platform, ClientVersion: p.ClientVersion, FIPS: p.UseFIPS(), Bypass: p.Bypass,
 	}
 	if p.TOTPSecret != "" {
 		if h.TOTPSecret, err = d.Secrets.Resolve(ctx, "totp_secret", p.TOTPSecret); err != nil {
@@ -261,6 +262,12 @@ func Supervise(name string, stdin io.Reader) (err error) {
 	if err := prof.Validate(); err != nil {
 		return fmt.Errorf("profile: %w", err)
 	}
+	// Root re-checks what the unprivileged side sent.
+	for _, c := range h.Bypass {
+		if _, _, err := config.BypassRoute(c); err != nil {
+			return err
+		}
+	}
 	dir := h.AWSOpenVPNDir
 	if dir == "" {
 		dir = "/opt/awsvpnclient/Service/Resources/openvpn"
@@ -308,6 +315,7 @@ func Supervise(name string, stdin io.Reader) (err error) {
 		ClientVersion: clientVersion,
 		Platform:      platform,
 		FIPS:          h.FIPS,
+		Bypass:        h.Bypass,
 		Login:         login,
 		Log:           log,
 	}).Run(ctx)

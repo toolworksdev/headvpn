@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -54,6 +55,11 @@ type Profile struct {
 	OTP string `toml:"otp"`
 
 	ConnectTimeout duration `toml:"connect_timeout"`
+
+	// Bypass (aws-openvpn): IPv4 CIDRs that keep using the gateway the host
+	// had before the VPN, so a full-tunnel profile does not cut services that
+	// must stay reachable (e.g. the edge of a Cloudflare tunnel).
+	Bypass []string `toml:"bypass"`
 
 	// Exclusive (default true): connecting this profile first disconnects
 	// any other connected profile. Two profiles stay up together only when
@@ -272,6 +278,11 @@ func (p Profile) validate() error {
 		if p.OTP == "prompt:" {
 			return errors.New("aws-openvpn runs in the background: otp = \"prompt:\" cannot be answered; use totp_secret")
 		}
+		for _, c := range p.Bypass {
+			if _, _, err := BypassRoute(c); err != nil {
+				return err
+			}
+		}
 	case "pritunl":
 		if p.PritunlProfile == "" {
 			return errors.New("pritunl_profile is required (id or name from `pritunl-client list`)")
@@ -313,4 +324,18 @@ func (p Profile) validate() error {
 		return fmt.Errorf("unknown idp %q", p.IdP)
 	}
 	return nil
+}
+
+// BypassRoute turns an IPv4 CIDR into the network and dotted mask of an
+// OpenVPN "route <network> <mask> net_gateway". Anything else is rejected:
+// the value ends up on the command line of a process that runs as root.
+func BypassRoute(cidr string) (network, mask string, err error) {
+	ip, n, err := net.ParseCIDR(strings.TrimSpace(cidr))
+	if err != nil || ip.To4() == nil {
+		return "", "", fmt.Errorf("bypass %q: want an IPv4 CIDR such as 198.41.192.0/20", cidr)
+	}
+	if !ip.Equal(n.IP) {
+		return "", "", fmt.Errorf("bypass %q: host bits set (did you mean %s?)", cidr, n)
+	}
+	return n.IP.String(), net.IP(n.Mask).String(), nil
 }
