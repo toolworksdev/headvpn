@@ -255,3 +255,21 @@ func TestRunPostRefusesAnotherOrigin(t *testing.T) {
 		t.Fatalf("the SAML request reached another origin (%d requests)", other.hits.Load())
 	}
 }
+
+// A transport error must not carry the SAMLRequest: the error is written to supervise.log.
+func TestTransportErrorDropsTheQuery(t *testing.T) {
+	f := &fakeKC{pw: "right", otp: "123456"}
+	srv := newServer(t, f)
+	l := login(srv, "right", new(int))
+	srv.Close() // connection refused from here on
+	_, err := l.Run(context.Background(), srv.URL+"/realms/r/protocol/saml?SAMLRequest=SECRET-SAML-REQUEST&RelayState=rs")
+	if err == nil {
+		t.Fatal("a closed server must fail")
+	}
+	if strings.Contains(err.Error(), "SECRET-SAML-REQUEST") || strings.Contains(err.Error(), "RelayState") {
+		t.Fatalf("the query leaked into the error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "/realms/r/protocol/saml") {
+		t.Fatalf("the path should stay, to know which step failed: %v", err)
+	}
+}
