@@ -203,14 +203,16 @@ func fetch(ctx context.Context, c *http.Client, method, target string, form url.
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, redactErr(err)
 	}
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, nil, err
+		// A transport error (*url.Error) carries the full URL, and on the way in that is the
+		// SAMLRequest; the error ends up in supervise.log.
+		return nil, nil, redactErr(err)
 	}
 	defer resp.Body.Close()
 	if wafchallenge.IsChallenge(resp) {
@@ -251,6 +253,15 @@ func sameOrigin(origin *url.URL, target string) error {
 
 func isLoopback(host string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+// redactErr drops the query from the URL of a transport error, keeping the cause.
+func redactErr(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		ue.URL = redactQuery(ue.URL)
+	}
+	return err
 }
 
 func redactQuery(s string) string {
