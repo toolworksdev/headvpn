@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/toolworksdev/headvpn/compare/v0.2.1...v0.3.0) (2026-12-20)
+
+
+### Features
+
+* ✨ bypass option to keep chosen IPv4 networks off a full-tunnel aws-openvpn session ([b840b61](https://github.com/toolworksdev/headvpn/commit/b840b61d6b5bfbdf368fa02835f3a1798d088105))
+
+
+### Bug Fixes
+
+* 🐛 answer the AWS WAF challenge in front of the IdP with a headless browser ([1468bb9](https://github.com/toolworksdev/headvpn/commit/1468bb919400492fe450084fa77a8863f5973ecd))
+* 🐛 answer the AWS WAF challenge on the Linux aws-openvpn backend ([4e30ea4](https://github.com/toolworksdev/headvpn/commit/4e30ea444995cff06e0f672dfcf789e1ec883c04))
+* 🐛 keycloak: drop the query from transport errors ([5bd312a](https://github.com/toolworksdev/headvpn/commit/5bd312a357e319af4b6d003038854a1c0bde0d4b))
+
 ## [0.2.1](https://github.com/toolworksdev/headvpn/compare/v0.2.0...v0.2.1) (2026-11-05)
 
 
