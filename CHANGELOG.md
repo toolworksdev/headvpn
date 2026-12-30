@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/toolworksdev/headvpn/compare/v0.3.0...v0.4.0) (2026-12-30)
+
+
+### Features
+
+* **kibana:** ✨ reuse the session between runs instead of a login each time ([527a0f9](https://github.com/toolworksdev/headvpn/commit/527a0f99e7e65b40cb398035d12c45a45aa1a822))
+
 ## [0.3.0](https://github.com/toolworksdev/headvpn/compare/v0.2.1...v0.3.0) (2026-12-20)
 
 
