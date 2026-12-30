@@ -8,6 +8,18 @@ permissions:
   contents: read
 
 jobs:
+  keychain:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          check-latest: true
+      - name: macOS keychain round trip
+        run: |
+          HEADVPN_KEYCHAIN_TEST=1 go test -count=1 -v -run '^TestKeychainRoundTrip$' ./internal/secret | tee keychain.log
+          grep -q -- "--- PASS: TestKeychainRoundTrip" keychain.log
   test:
     strategy:
       fail-fast: false

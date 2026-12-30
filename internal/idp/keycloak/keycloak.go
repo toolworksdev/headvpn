@@ -1,6 +1,7 @@
 // Package keycloak completes an SP-initiated SAML login against a Keycloak
 // realm over plain HTTP: username/password form, then the OTP form, then the
 // auto-submit form that carries the SAMLResponse back to the VPN client.
+// SilentOnly accepts only a SAML form and never posts a password or OTP.
 package keycloak
 
 import (
@@ -22,12 +23,17 @@ import (
 // The caller must not retry automatically: repeated failures lock accounts.
 var ErrRejected = errors.New("keycloak rejected the login")
 
+// ErrSSOExpired asks the caller to start a fresh, credentialed login.
+var ErrSSOExpired = errors.New("keycloak SSO session expired")
+
 // ErrUnexpectedPage means the page is neither a login, OTP nor SAML post form
 // (consent screen, required action, theme we do not know, ...).
 var ErrUnexpectedPage = errors.New("keycloak returned a page this tool does not know how to answer")
 
 // Login holds what the realm will ask for.
 type Login struct {
+	// SilentOnly never submits credentials, even when a form asks for them.
+	SilentOnly bool
 	// Origin is the only scheme://host that may receive the credentials.
 	Origin   string
 	Username string
@@ -108,6 +114,9 @@ func (l *Login) run(ctx context.Context, method, samlURL string, first url.Value
 			return &saml.PostForm{Action: action.String(), SAMLResponse: f.Value("SAMLResponse"), RelayState: f.Value("RelayState")}, nil
 		}
 		if f, ok := findLogin(page); ok {
+			if l.SilentOnly {
+				return nil, ErrSSOExpired
+			}
 			if sentPassword {
 				return nil, rejected(page)
 			}
@@ -122,6 +131,9 @@ func (l *Login) run(ctx context.Context, method, samlURL string, first url.Value
 			continue
 		}
 		if f, field, ok := findOTP(page); ok {
+			if l.SilentOnly {
+				return nil, ErrSSOExpired
+			}
 			if sentOTP {
 				return nil, rejected(page)
 			}
@@ -142,7 +154,13 @@ func (l *Login) run(ctx context.Context, method, samlURL string, first url.Value
 			continue
 		}
 		if len(page.Errors) > 0 {
+			if l.SilentOnly {
+				return nil, ErrSSOExpired
+			}
 			return nil, rejected(page)
+		}
+		if l.SilentOnly {
+			return nil, ErrSSOExpired
 		}
 		return nil, fmt.Errorf("%w (title %q)", ErrUnexpectedPage, page.Title)
 	}

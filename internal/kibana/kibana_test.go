@@ -103,7 +103,7 @@ func TestLoginThenReadOnlyGet(t *testing.T) {
 		t.Fatalf("idp calls=%d acs=%d assertion=%q", calls, e.f.acsPosts.Load(), e.f.gotAssert)
 	}
 	st, body, err := e.c.Get(context.Background(), "/logs/_search", []byte(`{"size":1}`))
-	if err != nil || st != 200 || string(body) != `{"count":42}` {
+	if err != nil || st != http.StatusOK || string(body) != `{"count":42}` {
 		t.Fatalf("get: st=%d body=%s err=%v", st, body, err)
 	}
 	if e.f.methods[0] != "GET" || e.f.paths[0] != "logs/_search" || e.f.bodies[0] != `{"size":1}` {
@@ -176,7 +176,7 @@ func TestIdPErrorStopsLogin(t *testing.T) {
 func TestGetWithoutLoginIsUnauthorized(t *testing.T) {
 	e := newEnv(t)
 	st, _, err := e.c.Get(context.Background(), "logs/_count", nil)
-	if err != nil || st != http.StatusUnauthorized {
+	if !errors.Is(err, ErrExpired) || st != http.StatusUnauthorized {
 		t.Fatalf("st=%d err=%v", st, err)
 	}
 }
@@ -187,5 +187,53 @@ func TestNewRequiresHTTPS(t *testing.T) {
 	}
 	if _, err := New("https://search.example.com/_plugin/kibana", "http://idp.example.com"); err == nil {
 		t.Fatal("http idp accepted")
+	}
+}
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestTransportErrorsRedactQueries(t *testing.T) {
+	for _, stage := range []string{"login", "acs", "proxy"} {
+		t.Run(stage, func(t *testing.T) {
+			cause := errors.New("transport unavailable")
+			c, _ := New("https://app.example", "https://idp.example")
+			c.SetTransport(transportFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/failed" {
+					return nil, cause
+				}
+				loc := "/failed?session_code=private"
+				if r.URL.Path == "/auth/saml/login" && stage == "acs" {
+					loc = "https://idp.example/login"
+				}
+				return &http.Response{StatusCode: http.StatusTemporaryRedirect, Header: http.Header{"Location": {loc}}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+			}))
+			var err error
+			if stage == "proxy" {
+				_, _, err = c.Get(context.Background(), "_cat", nil)
+			} else {
+				err = c.Login(context.Background(), func(context.Context, string) (*saml.PostForm, error) {
+					return &saml.PostForm{Action: "https://app.example/acs", SAMLResponse: "assertion-private"}, nil
+				})
+			}
+			var ue *url.Error
+			if !errors.Is(err, cause) || !errors.As(err, &ue) || strings.Contains(err.Error(), "session_code") || strings.Contains(err.Error(), "private") {
+				t.Fatalf("error: %v", err)
+			}
+		})
+	}
+}
+
+func TestACSRedirectLeavingAppAccepted(t *testing.T) {
+	c, _ := New("https://app.example", "https://idp.example")
+	c.SetTransport(transportFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"https://idp.example/"}}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	}))
+	err := c.Login(context.Background(), func(context.Context, string) (*saml.PostForm, error) {
+		return &saml.PostForm{Action: "https://app.example/acs", SAMLResponse: "private"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

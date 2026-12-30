@@ -23,6 +23,8 @@ import (
 // ErrNotFound means the reference is well formed but holds nothing.
 var ErrNotFound = errors.New("secret not found")
 
+var errNoKeychain = errors.New("keychain: references are not supported on this OS yet (use env: or cmd: instead)")
+
 // Prompter asks the user for a value when the reference is "prompt:".
 type Prompter func(label string) (string, error)
 

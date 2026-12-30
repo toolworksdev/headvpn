@@ -40,6 +40,13 @@ func TestSecretServiceRoundTrip(t *testing.T) {
 	if got != want {
 		t.Fatalf("read back %d chars, want the stored %d", len(got), len(want))
 	}
+	if err := Store(context.Background(), "headvpn-ci", account, want+"new"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = r.Resolve(context.Background(), "test", "keychain:headvpn-ci/"+account)
+	if err != nil || got != want+"new" {
+		t.Fatal("non-interactive write did not round trip")
+	}
 
 	_, err = r.Resolve(context.Background(), "test", "keychain:headvpn-ci/absent-"+want[:8])
 	if !errors.Is(err, ErrNotFound) {

@@ -64,10 +64,13 @@ Usage:
       runs ` + "`aws sso login`" + ` for the [sso-session] (or [profile]) <name> of
       ~/.aws/config and answers the browser half; <name> must have an
       [sso.<name>] table in the config
-  headvpn kibana <name> <path>   [--body file|-] [--config path]
+  headvpn kibana <name> <path>   [--body file|-] [--new-login] [--config path]
+  headvpn kibana <name> --forget-session [--config path]
       logs in to the Kibana app of [kibana.<name>] with SAML and sends
       GET <path> (read only) through its console proxy; the Elasticsearch
       response goes to stdout. --body sends a JSON body (e.g. a _search query)
+      --new-login forces a full login; --forget-session clears local cookies
+      only and does not sign out at the IdP
   headvpn secret set <service>/<account>
   headvpn profiles               [--config path]
   headvpn version
@@ -88,6 +91,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	cfgPath := fs.String("config", config.DefaultPath(), "config file")
 	bodyPath := fs.String("body", "", "kibana: JSON body file, or - for stdin")
+	newLogin := fs.Bool("new-login", false, "kibana: force a fresh login")
+	forget := fs.Bool("forget-session", false, "kibana: forget the local session (does not sign out at the IdP)")
 	// Allow flags after positional arguments: `connect work --json`.
 	var pos []string
 	for len(rest) > 0 {
@@ -101,6 +106,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	badFlags := false
+	fs.Visit(func(f *flag.Flag) {
+		if cmd != "kibana" && (f.Name == "new-login" || f.Name == "forget-session") {
+			badFlags = true
+		}
+		if *forget && f.Name == "body" {
+			badFlags = true
+		}
+	})
+	if badFlags || *newLogin && *forget || *forget && len(pos) != 1 {
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
 	switch cmd {
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, "headvpn", currentVersion())
@@ -213,7 +231,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return exitError
 		}
 	case "kibana":
-		if len(pos) != 2 {
+		if !*forget && len(pos) != 2 {
 			fmt.Fprintln(stderr, "usage: headvpn kibana <name> <path> [--body file|-]")
 			return exitUsage
 		}
@@ -235,7 +253,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 				return exitUsage
 			}
 		}
-		return kibanaGet(ctx, k, pos[1], body, deps, stdout, stderr)
+		path := ""
+		if len(pos) > 1 {
+			path = pos[1]
+		}
+		return kibanaGet(ctx, pos[0], k, path, body, deps, vpn.KibanaOptions{NewLogin: *newLogin, ForgetSession: *forget}, stdout, stderr)
 	case "status":
 		names := pos
 		if len(names) == 0 {

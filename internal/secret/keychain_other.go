@@ -4,10 +4,7 @@ package secret
 
 import (
 	"context"
-	"errors"
 )
-
-var errNoKeychain = errors.New("keychain: references are not supported on this OS yet (use env: or cmd: instead)")
 
 func (r *Resolver) keychain(ctx context.Context, service, account string) (string, error) {
 	return "", errNoKeychain

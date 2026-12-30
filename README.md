@@ -316,8 +316,18 @@ The Elasticsearch response goes to stdout as is; exit 1 when it is not 2xx.
 - The app's SAML login must redirect to `idp_origin`, and the assertion is
   delivered only to the app's own https origin (unlike the VPN flow, the
   consumer here is not on loopback).
-- One login per run: each run spends one one-time code. The session cookie is
-  kept in memory only.
+- App and IdP sessions are reused from private files in the user cache's
+  `headvpn/kibana-sessions` directory, encrypted with an OS-keychain key
+  (`headvpn/session-key`); if the keychain is unavailable, files use 0600
+  permissions without encryption.
+- A stored session is a credential: whoever reads it acts as the user until it expires.
+- Sessions are bound to the profile name, username, app URL and IdP
+  configuration. A process lock prevents duplicate logins.
+- Expired app sessions renew with SSO before requesting a new code.
+- A session dropped by the app is retried once.
+- A run that waited for a rejected login exits 3 without sending credentials.
+- `--new-login` forces a full login; `headvpn kibana <name> --forget-session`
+  clears the local session only, without signing out at the IdP.
 
 ## Usage and contract for agents
 
@@ -326,6 +336,8 @@ headvpn connect <profile>    [--json]
 headvpn status [<profile>]   [--json]
 headvpn disconnect <profile> [--json]
 headvpn sso <name>           [--json]
+headvpn kibana <name> <path> [--body file|-] [--new-login]
+headvpn kibana <name> --forget-session
 headvpn profiles
 ```
 

@@ -20,6 +20,7 @@ import (
 	"github.com/toolworksdev/headvpn/internal/idp/entra"
 	"github.com/toolworksdev/headvpn/internal/idp/keycloak"
 	"github.com/toolworksdev/headvpn/internal/secret"
+	"github.com/toolworksdev/headvpn/internal/session"
 	"github.com/toolworksdev/headvpn/internal/totp"
 	"github.com/toolworksdev/headvpn/internal/wafchallenge"
 )
@@ -52,8 +53,10 @@ type Backend interface {
 
 // Deps are the replaceable parts; Default() fills them for real use.
 type Deps struct {
-	Backend func(p config.Profile) Backend
-	Secrets *secret.Resolver
+	Sessions     session.Store
+	AppTransport http.RoundTripper
+	Backend      func(p config.Profile) Backend
+	Secrets      *secret.Resolver
 	// FindURL looks for the SAML login URL the client hands to the browser.
 	// It is started BEFORE the client, because the URL is visible only for
 	// the instant the client spends launching the browser.
@@ -84,6 +87,13 @@ type Deps struct {
 func Default(prompt secret.Prompter) Deps {
 	home, _ := os.UserHomeDir()
 	return Deps{
+		Sessions: session.Store{Dir: func() string {
+			c, err := os.UserCacheDir()
+			if err != nil {
+				return ""
+			}
+			return filepath.Join(c, "headvpn", "kibana-sessions")
+		}(), Keys: session.CachedKeys(session.SystemKeyStore{})},
 		Backend: func(p config.Profile) Backend { return awsofficial.New(p.AWSCLI) },
 		Secrets: secret.NewResolver(prompt),
 		FindURL: func(ctx context.Context, origin string, since time.Time) (string, error) {
